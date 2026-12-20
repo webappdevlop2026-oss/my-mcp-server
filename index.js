@@ -1,9 +1,20 @@
 ﻿import express from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 
 const app = express();
+app.use(express.json());
+
+// CORS headers for Gemini Developer Mode
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, mcp-session-id");
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  next();
+});
+
 const server = new McpServer({
   name: "DigitalAgencyServer",
   version: "1.0.0",
@@ -13,7 +24,7 @@ server.tool(
   "get_agency_services",
   "Digital Agency By Chandan Das er service list dekhabe",
   { category: z.string().optional() },
-  async ({ category }) => {
+  async () => {
     const services = [
       "Flutter Mobile App Development (Android & iOS)",
       "Custom Website & Web App Development",
@@ -26,16 +37,23 @@ server.tool(
   }
 );
 
-let transport;
-app.get("/mcp", async (req, res) => {
-  transport = new SSEServerTransport("/messages", res);
-  await server.connect(transport);
+// Streamable HTTP endpoint (Gemini er jonno)
+app.post("/mcp", async (req, res) => {
+  try {
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
+    res.on("close", () => transport.close());
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (err) {
+    console.error("MCP Error:", err);
+    if (!res.headersSent) res.status(500).json({ error: "Internal Server Error" });
+  }
 });
 
-app.post("/messages", async (req, res) => {
-  if (transport) {
-    await transport.handlePostMessage(req, res);
-  }
+app.get("/mcp", (req, res) => {
+  res.json({ status: "ok", server: "DigitalAgencyServer" });
 });
 
 const PORT = process.env.PORT || 3000;
